@@ -1,0 +1,998 @@
+---
+title: "FIRE Manual"
+format:
+  html:
+    toc: true
+    number-sections: true
+  pdf:
+    toc: true
+    number-sections: true
+---
+
+# Introduction
+
+> Disclaimer: most of the material in this manual is copied nearly verbatim from the FIRE6 and FIRE7 papers, with only limited editing for organization, formatting, and consistency.
+
+Feynman integrals are fundamental objects arising in modern elementary particle physics. The problems being considered currently result in millions of Feynman integrals that have to be evaluated. A classical approach is to apply integration-by-parts (IBP) relations and reduce all integrals to a smaller set, the so-called master integrals. In all but the most basic cases, performing reduction requires combining IBP identities in nontrivial ways, and the standard systematic procedure for this is the Laporta algorithm.
+
+`FIRE` (Feynman Integral REduction) is a program developed over a number of years to automate this task. The initial public versions were written in `Wolfram Mathematica`, while later releases added a much more powerful `C++` implementation. The FIRE6 release introduced major practical improvements, including better stability, memory economy, and modular arithmetic support. The FIRE7 release further develops the program with automated modular workflows, MPI-based reconstruction, and a number of new tools for manipulating IBP tables.
+
+The purpose of this manual is to provide a practical user guide for the current FIRE workflow. Unless otherwise specified, file locations are understood relative to the `fire/FIRE7` folder.
+
+# Installation
+
+There are two ways of installing FIRE, building from source and using a Docker container image. Here are some considerations for choosing between a source build and a container setup:
+
+- Building from source takes more time than downloading a container image.
+- Container images are independent of the operating system, with almost guaranteeed reproducibility.
+- To use the container image, you need some basic familiarity with Docker or alternatives like Podman and Apptainer.
+- If you need to use FIRE7_MPI, some clusters like NERSC support generic MPI installations in containers, but not all clusters do, so you may need to build from source or build a custom container image.
+- On MacOS, building from source might be more difficult, since current FIRE developers only regularly test Linux builds. The container image can be reliable run using Docker Desktop on MacOS, but with some resource overhead due to Linux emulation.
+- On Windows, either build from source in WSL2 or use Docker Desktop.
+
+## Source build
+
+`FIRE` is currently distributed via GitLab. Before building FIRE, install the required common libraries and compiler tools that are not shipped with the repository. On a Debian-based distribution, the most common set is:
+
+```bash
+apt-get install g++ make cmake automake autoconf zlib1g-dev libcln-dev
+```
+
+The `libcln-dev` package can be omitted unless one wants to use the non-default `ginac` backend for simplifying rational functions.
+
+On Mac OS X, you can install the required tools via Homebrew. Run `brew install automake llvm libomp`. Note that there are known issues with llvm16's w-functions; you may need to set the PATH to llvm17, for example `PATH=/usr/local/Cellar/llvm/17.0.6_1/bin:$PATH`.
+
+1. Clone the repository with `git`. This should be done in a folder that has no space symbols in its full path:
+
+   ```bash
+   git clone https://gitlab.srcc.msu.ru/feynmanintegrals/fire.git
+   ```
+
+   One can also add one more argument to the clone command specifying the folder name (`fire` by default).
+
+   As a result, a `fire/FIRE7` folder will appear. The top-level `fire` folder name can be changed if needed. After cloning, move to the internal folder with `cd fire/FIRE7`.
+
+   To receive updates later, one can pull them from the repository:
+
+   ```bash
+   git pull
+   ```
+
+   For details, please refer to the `git` manuals, since this manual cannot cover all of them.
+
+2. Configure `FIRE`. There is a `configure` file in the folder that can be run with:
+
+   ```bash
+   ./configure
+   ```
+
+   This file is not a part of the autoconf system, but a simple script that sets some preprocessor variables and makefiles corresponding to the settings provided to `./configure`.
+
+   The following options are particularly important:
+
+   - `--enable-zlib`: enables the `zlib` compressor, requires the deflate library to be installed system-wide;
+   - `--enable-snappy`: tries to build the `snappy` library shipped with `FIRE` to serve as a compressor;
+   - `--enable-zstd`: tries to build the `zstandard` library shipped with `FIRE` to serve as a compressor;
+   - `--enable-debug`: adds debugging symbols and stack-trace hooks in case of crashes;
+   - `--enable-tcmalloc`: builds Google perf tools so that `FIRE` can use `tcmalloc` instead of the libc allocator.
+
+   In FIRE7, the configure script additionally supports a larger number of options, including:
+
+   - `--mprime=value`: sets a non-default number of probe points used in `FIRE7mp`;
+   - `--cpp=value`, `--cc=value`: set the `c++` and `c` compilers, defaults being `g++` and `gcc`;
+   - `--enable-mimalloc`: use `mimalloc` as an alternative allocator;
+   - `--build-openmpi`: build the OpenMPI compiler in case the cluster version is too old;
+   - `--prebuilt-mpfr`, `--prebuilt-gmp`, `--prebuilt-flint`, `--prebuilt-zstd`: use prebuilt versions of listed libraries;
+   - `--enable-ginac`, `--enable-pari`, `--enable-symbolica`: enable alternative simplifying libraries;
+   - `--fermat7`: use version 7 instead of version 5 of `Fermat`;
+   - `--enable-lto`: enable gcc link-time optimization for the prime version;
+   - `--small-point`, `--many-sectors[=value]`, `--large-point`: influence the amount of memory used for storing integral points and the maximal number of sectors.
+
+   The compressor-related options determine the database engine compression settings. By default, FIRE uses `lz4`, which comes shipped with FIRE and is the easiest to build. The debug option is self-explanatory, while alternative allocators can provide significant memory savings. The options passed to `configure` are saved in the `previous_options` file. If you change configure options, it is recommended to clean the build with `make cleandep && make clean` before rebuilding.
+
+3. Build the libraries that are shipped with FIRE:
+
+   ```bash
+   make dep
+   ```
+
+   This command builds the libraries on which FIRE depends. As usual, one can use `-j N`, where `N` is the number of cores, to run compilation faster. On some filesystems, however, some libraries may refuse to build in parallel if they cannot lock a file, in which case a non-parallel build should be used.
+
+4. Build FIRE itself:
+
+   ```bash
+   make
+   ```
+
+   The symbolic links to binaries are located in the `bin` folder. In current versions, the main binaries include `FIRE7`, `FIRE7p`, `FIRE7mp`, and the associated tools described later in this manual.
+
+5. Run tests:
+
+   ```bash
+   make test
+   ```
+
+   The FIRE distribution includes a set of tests for verifying the build.
+
+6. To build the MPI version of FIRE for use on clusters and supercomputers, run:
+
+   ```bash
+   make mpi
+   ```
+
+   This version can also be tested on a personal computer in case the `openmpi` libraries are installed system-wide. The `mpicxx` binary is called for this compilation and can be changed by editing the corresponding MPI makefile if required.
+
+7. FIRE development has followed a `gitflow` strategy, with a stable branch and a faster-moving development branch. When using a source checkout, if one switches to a development branch between releases, everything should be recompiled afterwards.
+
+8. The `FLink` and `KLink` binaries are no longer part of the FIRE distribution, so there are no longer any instructions for building them.
+
+9. The doxygen documentation can be built with:
+
+   ```bash
+   make doc
+   make pdf
+   ```
+
+   The first command builds doxygen HTML and LaTeX documentation and requires `doxygen` to be installed. The main generated HTML index file is `documentation/html/index.html`. The second command can build a PDF manual from the LaTeX version and requires `pdflatex` to be installed. If successful, it creates the file `documentation/refman.pdf`.
+
+   If the `xdg-open` utility is installed, the documentation in HTML format can also be opened with:
+
+   ```bash
+   make showdoc
+   ```
+   
+## External dependencies and licenses
+
+FIRE ships with LiteRed 1.8.3, a separate package created by R.N. Lee. When using LiteRed, please cite the appropriate LiteRed paper (arXiv:1310.1145) alongside FIRE. FIRE is also supposed to work with LiteRed 2, but that must be downloaded separately.
+
+FIRE optionally uses the [Fermat](https://home.bway.net/lewis/) program by Robert Lewis for algebraic simplifications, though the open-source Flint backend is now the default and has overall better performance. Fermat is freeware but has some restrictions for organizations. Fermat is shipped in the FIRE package, however it is the user's responsibility to check whether their use of Fermat is legal. If one does not accept the Fermat license, they should not use the C++ version of FIRE with the `--calc fermat` option.
+
+## Docker alternative
+
+Docker is an alternative way to build and run FIRE. This simplifies installation and runs FIRE in a self-contained sandbox. Note that the container image includes only the C++ executables of FIRE. If you need to use the Mathematica part of FIRE (for example, to generate start files), you should clone the git repository as described in the *Source Build* section. This will give you access to the Mathematica packages, even though you do not need to compile the C++ source code. The FIRE image can be obtained from Docker Hub with:
+
+```bash
+docker pull asmirnov80/fire
+```
+
+One can then launch FIRE from the container, for example:
+
+```bash
+docker run --rm fire /app/FIRE7/bin/FIRE7 --help
+```
+
+Because Docker containers are sandboxed, any host folder that should be accessible inside the container must be mounted explicitly as a volume. For example, the following command mounts the current directory as `/host` in the container and makes it the working directory when launching FIRE:
+
+```bash
+docker run --rm -v ${PWD}:/host -w /host fire \
+  /app/FIRE7/bin/FIRE7 --help
+```
+
+You can also run from an arbitrary data folder (containing the config file, integral file etc., possibly in sub‑folders):
+
+```bash
+docker run --rm -v <PATH_TO_YOUR_FOLDER_WITH_DATA>:/data fire\
+  /app/FIRE7/bin/FIRE7 -c /data/<CONFIG_FILE_NAME>
+```
+
+For advanced users who want to rebuild the Docker image after local modification to the FIRE code, create a new clean clone of FIRE, change the directory to the top-level `fire` folder, and run:
+
+```bash
+docker build -t fire .
+```
+
+Trying to build a Docker image within a folder where FIRE has already been built may lead to build errors or unexpected behavior, since the contents of the `FIRE7` folder are copied into the container and rebuilt each time this command is issued.
+
+Docker-compatible container engines like Podman and Apptainer can also be used instead. In particular, Apptainer is widely available and usually preferred on HPC clusters.
+
+To pull the FIRE Docker image using Apptainer, run:
+
+```bash
+apptainer pull docker://asmirnov80/fire
+```
+
+This will download the image and create a Singularity Image File (SIF) named `fire_latest.sif` in the current directory. You can then run FIRE with:
+
+```bash
+apptainer exec fire_latest.sif /app/FIRE7/bin/FIRE7 --help
+```
+
+# Basic Tutorial
+
+This section describes the standard workflow for basic usage of FIRE.
+
+`FIRE` has a part written in `Wolfram Mathematica` and a much bigger part written in `C++`. While FIRE is able to perform reduction by the Mathematica part, it should be used mainly for tests and for simple tasks. If a problem is complex enough that Mathematica cannot handle it with ease, one should use the `C++` part.
+
+All command-line programs in the `bin` folder, such as `bin/FIRE7`, `bin/FIRE7p`, `bin/tables2rules`, and the other `bin/*` tools discussed below, are `C++` executables.
+
+The proper approach to use FIRE for complicated problems is the following. First one should create a start file in Mathematica. Then this file is used by the `C++` part to run the reduction, afterwards tables are created which can be read by Mathematica in order to produce results. Moreover, it is strictly recommended to use `LiteRed` in order to produce symmetries before running the reduction.
+
+## Preparing a start file
+
+The Mathematica part of FIRE is loaded simply with:
+
+```mathematica
+Get["FIRE7.m"];
+```
+
+provided that the current directory is set to `fire/FIRE7`. Like in previous versions one has to prepare a start file to use FIRE. Such a file contains information on the reduction of one family of Feynman integrals: dimension, sectors, and integration-by-parts relations.
+
+One has to set the following variables:
+
+- `Internal` — the list of internal momenta, for example, `{k}`;
+- `External` — the list of external momenta, for example, `{p1, p2, p4}`; one should list only linearly independent external momenta after having used momentum conservation;
+- `Propagators` — the list of propagators, for example, `{-k^2, -(k + p1)^2, -(k + p1 + p2)^2, -(k + p1 + p2 + p4)^2}`; the propagators should be quadratic in terms of momenta;
+- `Replacements` (optional) — the list of replacement rules for kinematic invariants, for example, `{p1^2 -> 0, p2^2 -> 0, p4^2 -> 0, p1 p2 -> s/2, p2 p4 -> t/2}`.
+
+There are also two more variables that were usually set in previous versions but can be skipped now:
+
+- `RESTRICTIONS` (optional) — a list of boundary conditions. For example, if this list has an element `{-1, -1, -1, 0}`, this means that the integrals are equal to zero if the first three indices are non-positive. Since currently FIRE can detect boundary conditions automatically in most cases, this option can be skipped. Moreover, the usage of `LiteRed` can detect even more boundary conditions at a later stage. Still, if this variable is set, those restrictions are also used;
+- `SYMMETRIES` (optional) — a list of symmetries (permutations of indices not changing the integrals, each element consisting of list positions). In older versions one had to provide the whole symmetry group, but currently it is enough to provide the generators. For example, if this list has an element `{3, 2, 1, 4}`, this means that `F[a,b,c,d]=F[c,b,a,d]`. In principle, the use of symmetries can speed up the reduction; however, if `LiteRed` is used, it can also detect equivalent sectors and create corresponding mapping rules.
+
+If one wishes to set the integration-by-parts relations manually, there is a special variable `startinglist` that should be set.
+
+Now one has to run the `PrepareIBP[]` and then the `Prepare[]` commands. The second one also leads to the autodetection of boundary conditions. This can be turned off by running:
+
+```mathematica
+Prepare[AutoDetectRestrictions -> False]
+```
+
+instead. The command also has a parallel option run with:
+
+```mathematica
+Prepare[Parallel -> True]
+```
+
+Now a start file can be saved with `SaveStart["filename"]`. It is recommended to quit the kernel afterwards.
+
+![Massless on-shell doublebox.](images/doublebox.png){#fig-doublebox width="70%"}
+
+For example, for a double box diagram with massless lines, incoming momenta `p1`, `p2` and `p3`, and `p1^2 = 0`, `p2^2 = 0`, `p3^2 = 0`, `(p1+p2+p3)^2 = 0`, `s = (p1 + p2)^2`, `t = (p1 + p3)^2`, one has:
+
+```mathematica
+Get["FIRE7.m"];
+
+Internal = {k1, k2};
+External = {p1, p2, p3};
+Propagators = {
+  -k1^2,
+  -(k1 + p1 + p2)^2,
+  -k2^2,
+  -(k2 + p1 + p2)^2,
+  -(k1 + p1)^2,
+  -(k1 - k2)^2,
+  -(k2 - p3)^2,
+  -(k2 + p1)^2,
+  -(k1 - p3)^2
+};
+Replacements = {
+  p1^2 -> 0,
+  p2^2 -> 0,
+  p3^2 -> 0,
+  p1 p2 -> s/2,
+  p1 p3 -> t/2,
+  p2 p3 -> -1/2 (s + t)
+};
+
+PrepareIBP[];
+Prepare[];
+SaveStart["doublebox"];
+
+Quit[];
+```
+
+As a result one has a file `doublebox.start` containing all the required information to proceed.
+
+Please note that start files created by old versions of FIRE cannot always be used by the current `C++` part. They have to be either recreated or converted by the `ConvertStart[oldfile, newfile]` command.
+
+## Reduction in Wolfram Mathematica
+
+The start file can be loaded in Mathematica with the `LoadStart` command. For example:
+
+```mathematica
+Get["FIRE7.m"];
+LoadStart["doublebox", 1];
+Burn[]
+```
+
+The second argument is the number assigned to the current family of Feynman integrals. It is recommended to have different numbers for different families, since this allows one to distinguish integrals belonging to different families and to find equivalents between them later. This should be a positive number fitting into an unsigned short integer.
+
+In complicated situations `Burn[]` might work slowly. Hence one can run `SaveData["filename"]` after `Burn[]`, then quit the kernel and later load everything with `LoadData["filename"]` without `LoadStart` and `Burn`.
+
+Now one can perform the reduction with:
+
+```mathematica
+F[1, {1, 0, 0, 0, 1, 1, 1, -1, -1}]
+```
+
+Here `F` is a call to perform the reduction, `1` is the same number as in `LoadStart`, and `{1, 0, 0, 0, 1, 1, 1, -1, -1}` is the set of indices. For a fast turnaround, we're testing an integral where three propagators are canceled. As a result one has an expression of the schematic form (the actual coefficients are different):
+
+```mathematica
+3/2 s G[1,{1,0,0,0,1,1,1,0,0}] + ...
+```
+
+where the dots refer to further terms omitted for brevity. In the resulting expression `G` follows the same notation as `F` but is treated as an irreducible master integral and does not lead to new reduction.
+
+As mentioned earlier, running complicated reductions in Mathematica is not recommended. But in case this reduction is performed, it is strictly recommended to avoid the `F` command, which reduces integrals one by one, and to use the more `C++`-like command `EvaluateAndSave`.
+
+It has two arguments: the list of integrals that have to be reduced and the file where to save tables. For example, to reduce two integrals by this command one should run:
+
+```mathematica
+EvaluateAndSave[
+  {
+    {1, {1, 0, 0, 0, 1, 1, 1, -1, -1}},
+    {1, {1, 0, 0, 0, 1, 1, 1, 0, -2}}
+  },
+  "doublebox.tables"
+]
+```
+
+This command creates the tables file which can be loaded, and then the `F` command can be used to produce results.
+
+## Loading the tables
+
+The tables created with `EvaluateAndSave` or with the `C++` version can be loaded with the `LoadTables` command. One should first initialize the family with `LoadStart[...]` and `Burn[]`, and then call `LoadTables[...]`. In case multiple tables are to be loaded one should pass all file names in a list to a single call to `LoadTables`.
+
+```mathematica
+Get["FIRE7.m"];
+LoadStart["doublebox", 1];
+Burn[];
+LoadTables[{"doublebox.tables"}]
+```
+
+```mathematica
+LoadTables[{file1, file2, ..., fileN}]
+```
+
+Now a call to `F` will give the reduction result from tables for a particular integral. Sometimes this can be slow because FIRE tries to factorize coefficients in order to present a nice-looking result. This behavior can be switched off by setting:
+
+```mathematica
+FactorCoefficients = False
+```
+
+In case one prefers to use the tables without loading the start file and the `F` syntax, they can be converted into Mathematica rules. The command for this is:
+
+```mathematica
+Tables2Rules[filename, Func: Identity, JoinTerms: True]
+```
+
+It is not required to load start files to use this command. The first argument is the file name with tables. The second optional argument is the function applied to all coefficients; the default value is `Identity`, and a reasonable choice can be `Factor` or `Together`. The third optional argument indicates whether the right-hand side is transformed into a sum of integrals with coefficients. Setting it to `False` provides a list of pairs consisting of an integral and a coefficient, which can be useful in further automatic processing of results.
+
+## C++ reduction
+
+As mentioned a few times above, the reduction should normally be run with the `C++` part of the program. As a result it creates tables that can be loaded into Mathematica afterwards.
+
+To run the `C++` version, one has to create a configuration file with the `config` extension. Let us first illustrate the syntax with this example:
+
+```text
+#compressor        none
+#threads           1
+#fthreads          4
+#variables         d, s, t
+#start
+#folder            examples/
+#problem           1 doublebox.start
+#integrals         doublebox.m
+#output            doublebox.tables
+```
+
+The spaces are insignificant. Each line should start with `#`. `#variables` should list all variables that can appear. If variables are set incorrectly, the reduction can freeze due to `fermat`.
+
+The `#folder` command is optional and provides a path to a folder where files listed by the following commands reside unless specified with an absolute path. If the folder instruction is missing, the paths are considered absolute or relative to the current directory. `#problem` is followed by the number corresponding to the current family of Feynman integrals and the path to a start file. `#integrals` points to a file containing a list of integrals that have to be reduced, and `#output` points to a file where the resulting tables are to be saved. The input is a Mathematica list of pairs, for example:
+
+```mathematica
+{{1, {1, 1, 1, 1, 1, 1, 1, -1, -1}}, {1, {1, 1, 1, 1, 1, 1, 1, 0, -2}}}
+```
+
+Now the reduction can be launched with:
+
+```bash
+bin/FIRE7 -c examples/doublebox
+```
+
+This reduction does not need Mathematica. As a result one gets a file containing reduction results, that is, expressions of integrals through master integrals.
+
+## Using LiteRed rules in Mathematica
+
+`LiteRed` is a program by R. Lee that aims at solving the IBP relations before the substitution of indices. This is an alternative approach to the IBP reduction. However, even without reduction rules the LiteRed program can provide important information that should be used in FIRE. This information consists of:
+
+- boundary conditions, that is, the knowledge that all integrals in some sectors are equal to zero;
+- external symmetries, that is, mappings between different sectors;
+- internal symmetries, that is, mappings inside sectors;
+- reduction rules in some sectors, although in practice one usually avoids this unless it is helpful.
+
+FIRE ships with `LiteRed` 1.8. If one wishes to work with `LiteRed2`, it should be downloaded and installed independently.
+
+If one wishes to upgrade to the most recent version of LiteRed from elsewhere, compatibility cannot be guaranteed.
+
+Please note that LiteRed is not a part of FIRE but a program having another author. Therefore, when using LiteRed options one should give proper credit to the LiteRed program. When using LiteRed, please cite the appropriate LiteRed paper (arXiv:1310.1145) alongside FIRE.
+
+To use LiteRed rules one has to construct them first. There are multiple examples shipped with the LiteRed package; let us consider one of them, the two-loop massless on-shell vertex.
+
+![Two-loop massless on-shell vertex.](images/vertex2.png){#fig-vertex2 width="45%"}
+
+In the context of FIRE it is convenient to call LiteRed rule construction with:
+
+```mathematica
+SetDirectory["extra/LiteRed/Setup/"];
+Get["LiteRed.m"];
+SetDirectory["../../../"];
+Get["FIRE7.m"];
+
+Internal = {l, r};
+External = {p, q};
+Propagators = {
+  -(l - r)^2,
+  -l^2,
+  -r^2,
+  -(-l + p)^2,
+  -(q - r)^2,
+  -(-l + p + r)^2,
+  -(l + q - r)^2
+};
+Replacements = {p^2 -> 0, q^2 -> 0, p q -> -1/2};
+
+CreateNewBasis[v2, Directory -> "temp/v2.dir"];
+GenerateIBP[v2];
+AnalyzeSectors[v2, {0, __}];
+FindSymmetries[v2, EMs -> True];
+DiskSave[v2];
+
+Quit[];
+```
+
+Note: `CreateNewBasis` is not a command of LiteRed. It is a FIRE command that translates FIRE input into LiteRed input.
+
+Here `extra/LiteRed/Setup/` is inside the `FIRE7` folder, and `v2` is a name for the diagram used inside LiteRed.
+
+The `AnalyzeSectors` command finds trivial sectors. The last parameter in this example assumes one is considering integrals with a non-positive first index. In other cases one should move the position of the zeros and underscore wildcards.
+
+The `FindSymmetries` command finds symmetric sectors, meaning those that can be mapped as sums to other sectors. The `EMs -> True` option stands for the autodetection of external symmetries. For other syntax variants, please refer to LiteRed examples.
+
+Before `DiskSave` one can also invoke the `SolvejSector` command in order to construct rules for some sectors. However, practical experience shows that one is advised to be careful with it because partial rules can degrade performance of the Laporta approach.
+
+As a result one gets a folder with multiple files containing information on the chosen family of Feynman integrals. They can be loaded in Mathematica with:
+
+```mathematica
+Get["FIRE7.m"];
+LoadStart["examples/v2", 2];
+LoadLRules["temp/v2.dir", 2];
+Burn[];
+```
+
+Here `2` stands for the problem number that should be the same in both lines. The `LoadLRules` command reads the directory with LiteRed rules and loads everything it can use out of there. Then the reduction can be performed as before.
+
+## Using LiteRed rules in C++
+
+The `C++` version is not capable of parsing the LiteRed folder directly; it has to be converted first. This can be done with:
+
+```mathematica
+Get["FIRE7.m"];
+
+LoadStart["examples/v2"];
+
+TransformRules["temp/v2.dir", "examples/v2.lbases", 2];
+
+SaveSBases["examples/v2"];
+```
+
+Here `2` is the problem number. It is important to mention that the result of the `TransformRules` command is both an `lbases` file and a new file with the `sbases` extension that should be used instead of the original start file.
+
+The syntax of those files is currently the same, but different extensions are kept in order to distinguish the original start file and the result of `TransformRules`. The new file contains some extra information compared with the original start file such as sector priorities, orderings, and extra boundary conditions.
+
+Now the config file can be changed and should contain the following lines:
+
+```text
+#problem           2 v2.sbases
+#lbases            v2.lbases
+```
+
+It is worth mentioning that `lbases` files created by old versions of FIRE do not contain internal symmetries and should be recreated.
+
+## Finding equivalents between master integrals
+
+Extra master integrals that are equivalent to each other can degrade performance a lot for final reductions. Normally the usage of LiteRed should result in having no equivalent masters. However, sometimes they can still exist.
+
+In order to find equivalents one should use the `FindRules` and `WriteRules` commands.
+
+In the doublebox example, after loading tables, the `MasterIntegrals[]` command can be used to obtain the list of masters:
+
+```mathematica
+{
+  {1, {0, 0, 0, 0, 1, 1, 1, 0, 0}},
+  {1, {0, 0, 1, 1, 1, 1, 0, 0, 0}},
+  {1, {0, 0, 1, 1, 1, 1, 1, 0, 0}},
+  {1, {0, 1, 1, 0, 0, 1, 0, 0, 0}},
+  {1, {0, 1, 1, 0, 1, 1, 1, 0, 0}},
+  {1, {1, 0, 0, 1, 0, 1, 0, 0, 0}},
+  {1, {1, 0, 0, 1, 1, 1, 1, 0, 0}},
+  {1, {1, 1, 0, 0, 0, 1, 1, 0, 0}},
+  {1, {1, 1, 0, 0, 1, 1, 1, 0, 0}},
+  {1, {1, 1, 1, 1, 0, 0, 0, 0, 0}},
+  {1, {1, 1, 1, 1, 1, 1, 1, 0, 0}},
+  {1, {1, 1, 1, 1, 1, 1, 1, -1, 0}}
+}
+```
+
+It is easy to see that some of the integrals in lower sectors are equivalent. This can be found with:
+
+```mathematica
+Internal = {k1, k2};
+External = {p1, p2, p3};
+Propagators = {
+  -k1^2,
+  -(k1 + p1 + p2)^2,
+  -k2^2,
+  -(k2 + p1 + p2)^2,
+  -(k1 + p1)^2,
+  -(k1 - k2)^2,
+  -(k2 - p3)^2,
+  -(k2 + p1)^2,
+  -(k1 - p3)^2
+};
+Replacements = {
+  p1^2 -> 0,
+  p2^2 -> 0,
+  p3^2 -> 0,
+  p1 p2 -> s/2,
+  p1 p3 -> t/2,
+  p2 p3 -> -1/2 (s + t)
+};
+
+FindRules[MasterIntegrals[]]
+```
+
+or saved to a file with:
+
+```mathematica
+WriteRules[MasterIntegrals[], "examples/doublebox"];
+```
+
+The resulting file has a syntax like:
+
+```mathematica
+G[1, {0, 0, 1, 1, 1, 1, 1, 0, 0}] -> {{1, G[1, {1, 1, 0, 0, 1, 1, 1, 0, 0}]}};
+
+G[1, {1, 0, 0, 1, 1, 1, 1, 0, 0}] -> {{1, G[1, {0, 1, 1, 0, 1, 1, 1, 0, 0}]}};
+
+G[1, {1, 1, 0, 0, 0, 1, 1, 0, 0}] -> {{1, G[1, {0, 0, 1, 1, 1, 1, 0, 0, 0}]}};
+
+G[1, {1, 0, 0, 1, 0, 1, 0, 0, 0}] -> {{1, G[1, {0, 1, 1, 0, 0, 1, 0, 0, 0}]}};
+```
+
+In case one wishes to provide rules mapping an integral to multiple integrals, the right-hand sides should be presented as lists of pairs containing a coefficient and an integral. All rules in the file should be separated by two new lines.
+
+This format can also be created automatically by FIRE with `SaveRulesToFile[rules, filename]`, where `rules` should be in Mathematica rule format.
+
+Moreover, the `FindRules` command can find equivalents between integrals of different families of Feynman integrals. To do this one has to set the `Problems` variable to a list of different diagram numbers, then set `Internal[i]`, `External[i]`, `Propagators[i]`, and `Replacements[i]` for each `i` from this set and call the `FindRules` command on a set of integrals under consideration. In this case FIRE tries to map integrals to ones having higher problem numbers when possible.
+
+The resulting file contains rules and can be loaded in Mathematica with `LoadRules[filename]` or in `C++` with the `#rules` line.
+
+# Modular Arithmetic
+
+This section describes modular-arithmetic usage and focuses on the binaries `FIRE7p`, `FIRE7mp`, `reconstruct`, and `FIRE7_MPI`.
+
+The modular approach is an alternative to the classical rational-polynomial reduction workflow. In the classical approach, the reduction is performed with coefficients that are rational functions of several variables, and most of the runtime is spent simplifying those coefficients. This can require too much RAM or too much time for a single practical run. The modular approach instead performs many exact reductions at fixed numerical values of the variables over large prime fields and then reconstructs the analytic coefficients afterwards.
+
+This strategy is also much more resistant to interruptions, because one may need a large number of independent reduction runs and each run produces a separate table file on disk. It is therefore especially well suited to multi-machine or cluster workflows.
+
+## Overview of the modular workflow
+
+In FIRE7, the modular workflow is built from the following parts:
+
+- `bin/FIRE7p`, the prime version of FIRE, which performs one reduction at one numerical probe point;
+- `bin/FIRE7mp`, the multiprime or multiprobe version, which performs reductions for several probe points at once;
+- `bin/reconstruct`, which reconstructs coefficients from previously generated table files;
+- `bin/FIRE7_MPI`, the MPI wrapper that automates modular reduction and reconstruction.
+
+## Single-probe modular reduction with `FIRE7p`
+
+To manually call modular reduction with `FIRE7p`, one should create a `config` file as usual and then call `FIRE7p` with the `--variables` option. The variable values should be underscore-separated, and the last position is the index of the large prime number used as the finite-field modulus.
+
+The primes used by FIRE are stored in `sources/tools/primes.cpp`. At position `0`, FIRE uses `2017`, which is mainly useful for testing. Positions `1` through `127` contain large primes close to `2^64` and are recommended for normal use. FIRE7 also supports a shorthand where one can use `p0`, `p1`, and so on as base values taken from the prime list itself.
+
+Variable values can be ordinary integers or can use the `b^e` syntax for a base `b` and exponent `e`. When exponent notation is used, the `--large_variables` option is **always** required, including but not limited to siutations when large intermediate integers appear before the reduction modulo the prime is performed.
+
+Some valid examples are:
+
+```bash
+bin/FIRE7p --variables 80_90_100_1 --config examples/doublebox3N --parallel
+```
+
+This uses `t=80`, `s=90`, `d=100`, and the modulus is the prime at position 1.
+
+```bash
+bin/FIRE7p --large_variables --variables 80^1_90^1_100^1_1 \
+  --config examples/doublebox3N --parallel
+```
+
+This is numerically equivalent to the previous example, but written in exponent notation.
+
+```bash
+bin/FIRE7p --variables p1^5_p2^6_p3^7_2\
+  --config examples/doublebox3N --parallel
+```
+
+This uses prime values from the internal prime table as bases for the variables and uses the prime at position 2 as the modulus.
+
+`FIRE7p` saves the reduction results in `tables` files. Since one usually runs `FIRE7p` many times, the output file names are automatically modified: before the final `.tables` extension, FIRE appends the values supplied through `--variables`. Thus, if the output name in the config file is `doublebox.tables`, then a run with `80^1_90^1_100^1_1` produces a file such as `doublebox_80^1_90^1_100^1_1.tables`.
+
+## Practical notes for large batches of `FIRE7p` runs
+
+Several practical notes are still useful conceptually for modular jobs:
+
+- a single modular run can be used together with the `#hint` option so that FIRE saves the list of IBP relations that were actually needed;
+- when many independent modular jobs are launched simultaneously, one should use parallel-safe execution so that databases and semaphores do not conflict;
+- when running very many jobs, the most useful settings are often `#memory`, `#compressor none` if RAM permits, a suitable `#bucket` value, and `#wrap` if the filesystem has a quota on file counts.
+
+GNU Parallel can also be used for launching many independent prime jobs. The essential lesson is still valid in FIRE7: when several prime runs are executed concurrently, one should use the parallel mode so that process-specific database paths and semaphore names are used.
+
+## Reconstruction with `bin/reconstruct`
+
+The reconstruction tool `bin/reconstruct` takes a number of tables, performs reconstruction of all coefficients, and saves the results as a new table file. For most users, the MPI wrapper discussed below is more convenient because it automates the reconstruction steps internally. Still, `bin/reconstruct` can also be used directly for a manual step-by-step workflow.
+
+The basic syntax is:
+
+```bash
+bin/reconstruct [options] filename range
+```
+
+Here `filename` should be the target reconstruction table. The file name should follow the convention that variable names or their numerical values appear as underscore-separated components near the end of the filename, and the last number after the underscore is the prime index or zero for the final rational reconstruction.
+
+One representative example is:
+
+```bash
+bin/reconstruct --prime 1 --method thiele \
+  --reconstruction_variable d_100 \
+  tests/outputs/doublebox_d_7_3_1.tables 13
+```
+
+Here a Thiele reconstruction in `d` is performed, taking `100` as the initial value of `d` and using up to `13` tables. In that example, `s` and `t` have values `7` and `3`, and the first large FIRE prime is used as the modulus. The tool reads the corresponding family of tables from disk with the same naming pattern and varying reconstruction values.
+
+The reconstruction methods supported by `bin/reconstruct`, selected by the `--method` option, are:
+
+- `rational`: rational reconstruction from finite-field images to rational numbers;
+- `thiele`: Thiele reconstruction by one variable;
+- `newton`: Newton reconstruction by one variable;
+- `numeratorNewton`: Newton reconstruction for numerators when the denominator structure in `d` is already known;
+- `balancedNewton`: reconstruction from `k` to `k + 1` variables using balancing tables;
+- `balancedZippel`: a Zippel-based step that reconstructs dependence on one more variable;
+- `balancedZippelNewton`: the most efficient FIRE7 method for extending from `k` reconstructed variables to `k + 1` reconstructed variables.
+
+Calling `bin/reconstruct --help` prints the full list of options. FIRE7 also ships an experimental Mathematica interface in `mm/FireReconstruct.wl`, and the notebook `examples/manualReconstructionExample.nb` demonstrates the underlying shell commands.
+
+## Automatic reduction and reconstruction with `FIRE7_MPI`
+
+The binary `bin/FIRE7_MPI` is the MPI wrapper that automatically runs modular reduction and the subsequent reconstruction steps. This is the recommended interface for large modular jobs, especially on clusters.
+
+MPI is the Message Passing Interface, a protocol that allows communication between several concurrently running processes, potentially on different machines. A local launch typically looks like:
+
+```bash
+mpirun -np <n_processes> bin/FIRE7_MPI <arguments>
+```
+
+where `<n_processes>` is the number of MPI processes. On a single workstation, it is often reasonable to set this to the number of CPU cores or slightly above, because the master process itself is not very CPU intensive. On a cluster, one should use the local MPI launch conventions provided by the system.
+
+One representative command is:
+
+```bash
+mpirun -np 5 bin/FIRE7_MPI -Z --reconstruct -P 3 -I 80_90_100 -S \
+  -c examples/doublebox3N
+```
+
+This uses starting values `t=80`, `s=90`, `d=100`, requests the Zippel approach through `-Z`, asks the code to perform reconstruction, and sets a limit of at most three prime values. If starting values are not supplied, FIRE chooses preset values.
+
+The order of variables is important. A practical recommendation is to begin by estimating the Thiele limits of the variables, that is, the number of probe points needed for one-dimensional Thiele reconstruction. Then one should reorder variables in decreasing order of those limits, except in the common case where the denominators split into a factor depending on `d` and a factor depending on the other variables; in that case it is preferable to place `d` last so that a smaller Newton limit can be used for it.
+
+A quick-start command for the Zippel workflow is:
+
+```bash
+mpirun -np 4 bin/FIRE7_MPI -Z -r -E -S -D -B -P 10 -c examples/doubleboxN
+```
+
+with the following options:
+
+- `-Z` or `--Zippel`: use the Zippel approach;
+- `-r` or `--reconstruct`: request automatic reconstruction;
+- `-E` or `--early_abortion`: abort early if FIRE detects that the current limits cannot reconstruct some expression;
+- `-S` or `--last_separated`: tell FIRE that the last variable is separated in denominators;
+- `-D` or `--delete_tables`: delete intermediate tables;
+- `-B` or `--big_primes`: use large primes as the starting values;
+- `-P 10` or `--rational_reconstruction_limit 10`: limit the run to ten primes.
+
+Calling `bin/FIRE7_MPI --help` prints many additional options, most of them related to fine-tuning performance on clusters.
+
+There the user explicitly specified the number of primes and the ranges of variable values, and the MPI system on the cluster was responsible for launching the large number of jobs. The core ideas remain unchanged in FIRE7, but the modern wrapper automates much more of the reconstruction process.
+
+## Multiple probes at once with `FIRE7mp`
+
+One disadvantage of the modular approach is that, for a single probe point, the overhead of setting up and solving the linear system may become large compared with the actual finite-field arithmetic. To reduce this overhead and also reduce the number of table files stored on disk, FIRE7 provides `bin/FIRE7mp`, which performs reduction at multiple probe points simultaneously.
+
+By default, FIRE7 uses `16` points in this mode. This can be changed at configure time with `--mprime=value`, but doing so requires a full rebuild, and tables generated with different multiprime settings are incompatible.
+
+The syntax of `FIRE7mp` is almost the same as for `FIRE7p`, but plus signs are placed in the positions of the variables that vary:
+
+```bash
+bin/FIRE7mp --variables 80_90+_100+_1 --config examples/doublebox3N --parallel
+```
+
+Here the first variable stays fixed at `80`, while the second and third variables are shifted together in pairs `(90, 100)`, `(91, 101)`, and so on. This variant can be risky because it may lead to accidental cancellations.
+
+```bash
+bin/FIRE7mp --variables 80^1_90^1+_100^1+_1\
+  --config examples/doublebox3N --parallel
+```
+
+This is the preferred variant: the first variable remains fixed, while the second and third variables are sampled geometrically as `(90^1, 100^1)`, `(90^2, 100^2)`, and so on.
+
+The resulting table names also contain the plus signs in the varying positions. If `FIRE7_MPI` is called with `-M` or `--multitables`, it uses `FIRE7mp` internally and understands this multitables format during automated reconstruction. The number of probe points is not encoded in the filename, so if FIRE is rebuilt with a different multiprime width, old multitables cannot be reused safely.
+
+## Choosing between `FIRE7_MPI`, `FIRE7p`, `FIRE7mp`, and `reconstruct`
+
+The following practical split of responsibilities is useful:
+
+- use `FIRE7_MPI` for the most automated end-to-end workflow, especially for large-scale cluster runs;
+- use `FIRE7p` when one wants manual control over individual probe points or wants to generate a set of tables directly;
+- use `FIRE7mp` when the modular workflow is dominated by per-probe overhead and several probe points can be handled together efficiently;
+- use `bin/reconstruct` when one wants manual control over the reconstruction stages.
+
+In short, `FIRE7p` and `FIRE7mp` generate modular table data, `bin/reconstruct` rebuilds analytic dependence from those tables, and `FIRE7_MPI` orchestrates both stages automatically.
+
+# Tools Tutorial
+
+This section gives a mini-tutorial for the IBP table tools.
+
+We present a mini-tutorial based on one-loop box integrals, to illustrate the use of the new tools introduced in FIRE7, but we will start by reminding users about the basic usage of FIRE. The various files mentioned can be found inside the `examples` folder.
+
+## Basic usage
+
+We define the integral family in Mathematica and export a `start` file, as in `examples/box.nb`:
+
+```mathematica
+SetDirectory[NotebookDirectory[] <> "../"];
+Get["FIRE7.m"];
+Internal = {k};
+External = {p1, p2, p4};
+Propagators = {
+  -k^2,
+  -(k + p1)^2,
+  -(k + p1 + p2)^2,
+  -(k + p1 + p2 + p4)^2
+};
+Replacements = {
+  p1^2 -> 0,
+  p2^2 -> 0,
+  p4^2 -> 0,
+  p1 p2 -> -S/2,
+  p2 p4 -> -T/2,
+  p1 p4 -> (S + T)/2,
+  S -> 1,
+  T -> 1
+};
+PrepareIBP[];
+Prepare[AutoDetectRestrictions -> True, LI -> True];
+SaveStart["examples/box"];
+```
+
+This creates the file `box.start`, which contains information about the integral family in a format that can be read by the `C++` version of FIRE used in the terminal. We would like to reduce the integrals
+
+$$
+G_1(2,2,1,1), \quad G_1(2,1,1,1)
+$$ {#eq-box-to-reduce}
+
+to master integrals. We have arbitrarily assigned the “problem number” to be 1, and therefore wrote $G_1$ above. The integrals are written to `examples/box.m` with the content:
+
+```mathematica
+{
+  {1, {2, 2, 1, 1}},
+  {1, {2, 1, 1, 1}}
+}
+```
+
+The two integrals are shown as lists of indices, preceded by the problem number 1. The configuration file is `examples/box.config`:
+
+```text
+#compressor        none
+#threads           1
+#fthreads          4
+#variables         d
+#start
+#folder            examples/
+#problem           1 box.start
+#integrals         box.m
+#output            ../tests/outputs/box.tables
+```
+
+We run the shell command, from the directory `fire/FIRE7` as usual:
+
+```bash
+bin/FIRE7 -c examples/box
+```
+
+which produces the IBP reduction table `tests/outputs/box.tables`.
+
+## Converting tables to Mathematica format
+
+In previous versions of FIRE, the only way to load an IBP table into Mathematica is through the `LoadTables` function provided by FIRE's Mathematica package. FIRE7 introduces a new tool, `tables2rules`, which directly works on the command line without running Mathematica. Running
+
+```bash
+bin/tables2rules tests/outputs/box.tables \
+    tests/outputs/box.tables.m
+```
+
+converts the table to Mathematica format and writes to the latter file specified on the command line.
+
+## Divide and conquer: split master mode
+
+Complicated IBP reduction tasks can be divided into smaller jobs each keeping only a subset of master integrals. We illustrate the usage with the box integrals. First, we save the list of master integrals,
+
+$$
+G_1(1,1,1,1), \quad G_1(1,0,1,0), \quad G_1(0,1,0,1)
+$$ {#eq-box-masters}
+
+to the file `examples/box.masters`:
+
+```mathematica
+{
+  {1, {1, 1, 1, 1}},
+  {1, {1, 0, 1, 0}},
+  {1, {0, 1, 0, 1}}
+}
+```
+
+Then we create a configuration file `box_split.config` for IBP reduction targeting only the first master integral, using the `#masters` syntax:
+
+```text
+#compressor        none
+#threads           1
+#fthreads          4
+#variables         d
+#start
+#folder            examples/
+#problem           1 box.start
+#masters           |1-1|box.masters
+#integrals         box.m
+#output            ../tests/outputs/box.tables
+```
+
+Similarly, we create another configuration file `box_split_part2.config` targeting the remaining master integrals, that is, the second to third ones:
+
+```text
+#compressor        none
+#threads           1
+#fthreads          4
+#variables         d
+#start
+#folder            examples/
+#problem           1 box.start
+#masters           |2-3|box.masters
+#integrals         box.m
+#output            ../tests/outputs/box.tables
+```
+
+Running the shell commands
+
+```bash
+bin/FIRE7 -c examples/box_split
+bin/FIRE7 -c examples/box_split_part2
+```
+
+produces the two tables `tests/outputs/box.1-1.tables` and `tests/outputs/box.2-3.tables`, which only include the first master integral and the second-to-third master integrals respectively. Note that the output file names specified by the configuration files have been automatically modified to include the information about the range of master integrals included.
+
+## `add` tables from split master mode
+
+We combine the above two tables with `bin/add`, specifying `d` as the only variable involved in the tables.
+
+```bash
+bin/add -v d tests/outputs/box.1-1.tables \
+    tests/outputs/box.2-3.tables \
+    tests/outputs/box.added.tables
+```
+
+The last argument above is the output file. To check agreement with the table obtained previously without the split-master mode, we compute their difference with the subtraction mode of `bin/add`:
+
+```bash
+bin/add -v d -sV tests/outputs/box.added.tables \
+    tests/outputs/box.tables /dev/null
+```
+
+We have discarded the output by directing it to `/dev/null`, while using the verbose `-V` flag to print out a conclusion:
+
+```text
+Zero table written
+```
+
+which confirms that the two tables are consistent, as desired.
+
+## `combine` to reduce linear combinations of integrals
+
+Suppose we would like to reduce a linear combination of the integrals in @eq-box-to-reduce,
+
+$$
+(d+2) G_1(2,2,1,1) + d^2 G_1(2,1,1,1)
+$$ {#eq-box-combination}
+
+We create a file, `examples/box.combinations`:
+
+```mathematica
+{
+  {G[1, {2, 2, 1, 1}], d + 2},
+  {G[1, {2, 1, 1, 1}], d^2}
+}
+```
+
+Then we run `bin/combine` to reduce the linear combination against the existing IBP table `tests/outputs/box.tables`:
+
+```bash
+bin/combine -v d examples/box.combinations \
+    tests/outputs/box.tables \
+    tests/outputs/box.reduced
+```
+
+We have again specified `d` as the only variable, and the output has been written to `tests/outputs/box.reduced`. The output file contains, in Mathematica notation, the coefficients for each of the three master integrals, and the content should be self-explanatory.
+
+## Streamlined direct reduction of linear combinations
+
+If one wants to reduce a linear combination of a large number of integrals, reducing all these integrals in the above workflow will result in a large table, even though the final result may be rather short. To bypass the need for large intermediate files, we can directly reduce a linear combination of integrals.
+
+To do this for the simple example in @eq-box-combination, we create an integral-combination file `examples/boxc.m`:
+
+```mathematica
+{
+  {
+    {d + 2, {1, {2, 2, 1, 1}}},
+    {d^2, {1, {2, 1, 1, 1}}}
+  }
+}
+```
+
+More generally, the file content can be a list of linear combinations and also ordinary single integrals. The file above is a list of only one combination, which explains why it has one more nested level of brackets than `box.combinations`.
+
+Then we create a new configuration file `examples/boxc.config` that differs from `examples/box.config` only in specifying `boxc.m` for the `#integrals` option and `boxc.tables` as the output. Running
+
+```bash
+bin/FIRE7 -c examples/boxc
+```
+
+produces the output file. Inspecting the file, for example by converting it to a more readable Mathematica format with
+
+```bash
+bin/tables2rules tests/outputs/boxc.tables \
+    tests/outputs/boxc.tables.m
+```
+
+shows that the linear combination of integrals is reduced to master integrals.
+
+## `substitute` numerical values for variables in tables
+
+Sometimes it is necessary to turn an analytic IBP table into a numerical one before further use. For example, the following command substitutes an arbitrary value of 53 for the `d` variable, modulo the first large prime tabulated for use with FIRE:
+
+```bash
+bin/substitute -c examples/box -v 53_1
+```
+
+With the above command, the `substitute` tool reads the configuration file `examples/box.config` and deduces that the analytic IBP table is located at `tests/outputs/box.tables`, then performs the requested substitutions and saves the result to `tests/outputs/box_53_1.tables`. Generally, when multiple variables are involved, their numerical values need to be all given on the command line, separated by underscore characters, with the last number specifying the modulus as the corresponding FIRE prime.
+
+## Verifying agreement with direct numerical run
+
+Let us check that the above numerical substitution result agrees with a table produced by a direct numerical IBP run. First, let us back up the substitution result:
+
+```bash
+cp tests/outputs/box_53_1.tables \
+    tests/outputs/box_53_1.tables.bak
+```
+
+Then we use `FIRE7p` to perform the numerical IBP run at `d=53` modulo the first FIRE prime:
+
+```bash
+bin/FIRE7p -v 53_1 -c examples/box
+```
+
+Let us verify that the newly created overwritten `box_53_1.tables` agrees with the backup of the previous file:
+
+```bash
+bin/diff -v d tests/outputs/box_53_1.tables \
+    tests/outputs/box_53_1.tables.bak
+```
+
+The two files agree, as `bin/diff` exits without output. In more general situations where two tables are produced from incompatible configuration-file settings, for example different split-master ranges, a more flexible but more resource-intensive alternative to `bin/diff` is `bin/add -sV`.

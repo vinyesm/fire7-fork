@@ -1,0 +1,1 @@
+FUEL_OPTIONS = --enable-symbolica --enable-flint --enable-ginac --prebuilt-mpfr --prebuilt-gmp --prebuilt-flint --mpfr-required --fermat7 --flint-options='CFLAGS="-Wall -O3 -march=x86-64 -mtune=generic"' --no-install-flint 
