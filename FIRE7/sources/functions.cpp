@@ -718,7 +718,38 @@ unsigned int sort_ibps(const Point &p, const set<pair<unsigned int, unsigned int
     for (const auto &fp : s_fast) {
         FastPoint deg = fp.Degree();
         for (unsigned int i = 0; i != IBPdegree.size(); ++i) {
-            vector<pair<Point, COEFF>> terms;
+            // Laporta-witness sieve: when the seed dominates this IBP's positive
+            // shift componentwise AND there are >=2 in-sector dimensions in which
+            // (a) the seed has STRICT slack over the IBP's shift, and
+            // (b) the IBP itself has a positive shift,
+            // the IBP equation decomposes via Laporta into IBPs at strictly
+            // smaller seeds along each witness dim — each of which exists at a
+            // lower (pos,neg) level and has already been processed. Skip emit and
+            // break out: subsequent (smaller-shift) IBPs are also dominated.
+            //
+            // The witness requirement (shared in-sector strict slack + positive
+            // IBP shift) is what prior runs missed: 2dims-strict without the
+            // positive-shift co-condition dropped equations whose Laporta
+            // decomposition had no valid witness direction, breaking 4D/box1l.
+            if (!Common::all_ibps) {
+                bool dominates = true;
+                unsigned int witnesses = 0;
+                SECTOR bit_w = 1u << (Common::dimension - 1);
+                for (unsigned int k = 0; k != Common::dimension; ++k, bit_w >>= 1) {
+                    if (deg.buf[k] < IBPdegree[i].buf[k]) {
+                        dominates = false;
+                        break;
+                    }
+                    if ((sector & bit_w)
+                        && (deg.buf[k] > IBPdegree[i].buf[k])
+                        && (IBPdegree[i].buf[k] > 0)) {
+                        ++witnesses;
+                    }
+                }
+                if (dominates && witnesses >= 2) {
+                    break;
+                }
+            }
             FastPoint highest_fast;
             for (unsigned short j = 0; j != Common::dimension; ++j) {
                 highest_fast.buf[j] = fp.buf[j] + IBPdegreeFull[i].buf[j];
