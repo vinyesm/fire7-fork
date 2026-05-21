@@ -718,7 +718,52 @@ unsigned int sort_ibps(const Point &p, const set<pair<unsigned int, unsigned int
     for (const auto &fp : s_fast) {
         FastPoint deg = fp.Degree();
         for (unsigned int i = 0; i != IBPdegree.size(); ++i) {
-            vector<pair<Point, COEFF>> terms;
+            // Verified-witness Laporta sieve (pre-emit).
+            // Drop IBP[i] at seed fp only when the Laporta dependency's
+            // prerequisite is demonstrably present in this batch: the seed
+            // dominates IBP[i]'s positive shift componentwise AND there exists
+            // an in-sector dim k where (a) deg has strict slack over the
+            // shift, (b) the IBP shifts positively in k, and (c) the witness
+            // smaller seed fp - e_k is itself in s_fast. Condition (c)
+            // guarantees the smaller-seed IBP equation appears earlier in the
+            // sorted ibps_vector (its highest_fast is componentwise smaller by
+            // one in dim k), so the Laporta linear combination is realizable
+            // from already-processed equations. When orbit reduction prunes
+            // the witness (symmetric topologies), (c) fails and the IBP is
+            // preserved -- this addresses the validity hit that doomed prior
+            // unconditional 1-dim variants on 4D/box1l.
+            if (!Common::all_ibps) {
+                bool dominates = true;
+                for (unsigned int k = 0; k != Common::dimension; ++k) {
+                    if (deg.buf[k] < IBPdegree[i].buf[k]) {
+                        dominates = false;
+                        break;
+                    }
+                }
+                if (dominates) {
+                    bool has_witness = false;
+                    SECTOR bit_w = 1u << (Common::dimension - 1);
+                    for (unsigned int k = 0; k != Common::dimension; ++k, bit_w >>= 1) {
+                        if (!(sector & bit_w))
+                            continue;
+                        if (deg.buf[k] <= IBPdegree[i].buf[k])
+                            continue;
+                        if (IBPdegree[i].buf[k] == 0)
+                            continue;
+                        if (fp.buf[k] < 2)
+                            continue;
+                        FastPoint smaller = fp;
+                        smaller.buf[k] = static_cast<t_index>(smaller.buf[k] - 1);
+                        if (s_fast.find(smaller) != s_fast.end()) {
+                            has_witness = true;
+                            break;
+                        }
+                    }
+                    if (has_witness) {
+                        break;
+                    }
+                }
+            }
             FastPoint highest_fast;
             for (unsigned short j = 0; j != Common::dimension; ++j) {
                 highest_fast.buf[j] = fp.buf[j] + IBPdegreeFull[i].buf[j];
