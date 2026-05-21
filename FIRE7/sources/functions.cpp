@@ -733,6 +733,25 @@ unsigned int sort_ibps(const Point &p, const set<pair<unsigned int, unsigned int
                         highest_fast.buf[j] = 0;
                 }
             }
+            if (!Common::all_ibps) {
+                // Strict-dominance Laporta sieve: if the seed's abs-degree vector
+                // strictly exceeds the IBP's positive shift in EVERY component,
+                // the equation is a linear combination of equations from
+                // strictly-smaller seeds — skip it. Because IBPdegree[i] is
+                // monotone for the active i-range, subsequent IBPs are also
+                // strictly dominated, so break. The non-strict boundary case
+                // (some component equal) is kept: it carries unique low-shift
+                // information needed for validity.
+                bool strict_over = true;
+                for (unsigned int k = 0; k != Common::dimension; ++k) {
+                    if (deg.buf[k] <= IBPdegree[i].buf[k]) {
+                        strict_over = false;
+                        break;
+                    }
+                }
+                if (strict_over)
+                    break;
+            }
             ibps_vector.emplace_back(Point(highest_fast), make_pair(fp, static_cast<unsigned short>(i)));
             ++counter;
             if (!Common::all_ibps) {
