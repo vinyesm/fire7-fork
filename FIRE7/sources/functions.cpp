@@ -737,7 +737,7 @@ unsigned int sort_ibps(const Point &p, const set<pair<unsigned int, unsigned int
             ++counter;
             if (!Common::all_ibps) {
                 if (over_fast(deg, IBPdegree[i]))
-                    break;
+                    continue;
             }
         }
     }
