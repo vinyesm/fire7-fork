@@ -1138,6 +1138,28 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
                 }
             }
         }
+        // Backward Phase 3: forward pass above only matches ibps[i][k] against
+        // ibps[j][0] for j > i, where the in-sector ordering invariant means
+        // matches only fire on leading-term ties (already resolved by Phase 2).
+        // The backward direction (j < i) targets ibps[j][0] < ibps[i][0], where
+        // matches with ibps[i]'s non-leading body terms genuinely occur. ibps[i][0]
+        // is preserved across substitution so the set of generated-equation tops
+        // is invariant (coverage), and each substitution is a linear combo of two
+        // IBP templates so the IBP-span / Laporta argument is unchanged (validity).
+        for (unsigned int j = 0; j != i; ++j) {
+            for (unsigned int k = 1; k < ibps[i].size(); ++k) {
+                if (ibps[i][k].second == ibps[j][0].second) {
+                    int index = matching_index(ibps[i][k].first, ibps[j][0].first);
+                    if (index >= 0) {
+                        COEFF mul_i = ibps[j][0].first[index];
+                        COEFF mul_j = ibps[i][k].first[index];
+                        ibp_type res;
+                        add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                        ibps[i] = res;
+                    }
+                }
+            }
+        }
     }
 
     if (Common::presolve_ibps != ibps.size()) {
