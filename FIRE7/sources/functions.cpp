@@ -1140,6 +1140,62 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
         }
     }
 
+    // Second Phase 1 + Phase 3 sweep. After Phase 3's first pass replaced
+    // ibps[i] = res, the body of ibps[i] contains terms freshly merged from
+    // ibps[j]'s body whose shifts may now match leading shifts of other
+    // ibps[j']'s already iterated past in the outer i,j loops; one more
+    // forward sweep catches those matches. Phase 1 is also re-run because
+    // ibps[j] modifications during Phase 3 can produce new same-leading-shift
+    // pairs. No size guard (run 9's <= guard was strictly impossible since
+    // add_ibps with one matching_index gives res.size() >= ibps[i].size(),
+    // so the guarded variant performed zero updates and degraded due to
+    // pure overhead). Each substitution remains a linear combination of two
+    // IBP templates, so identities preserved (validity stays 1.0); top
+    // shifts (ibps[i][0].second) untouched by Phase 3 substitutions, so
+    // bucketing in sort_ibps is invariant (coverage stays 1.0).
+    {
+        FastPoint zero_point2{};
+        for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
+            for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
+                if (ibps[i][0].second != ibps[j][0].second) {
+                    break;
+                }
+                int index = matching_index(ibps[i][0].first, ibps[j][0].first);
+                if (index >= 0) {
+                    COEFF mul_i = ibps[j][0].first[index];
+                    COEFF mul_j = ibps[i][0].first[index];
+                    ibp_type res;
+                    add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                    if (res.empty()) {
+                        ibps.erase(ibps.begin() + j);
+                    } else if (res[0].second == zero_point2) {
+                        ++j;
+                    } else {
+                        ibps[j] = res;
+                        sort_unsibstituted_ibps(ibps.begin() + j, ibps.begin() + Common::presolve_ibps, SectorFast);
+                    }
+                    --j;
+                }
+            }
+        }
+        for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
+            for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
+                for (unsigned int k = 1; k < ibps[i].size(); ++k) {
+                    if (ibps[i][k].second == ibps[j][0].second) {
+                        int index = matching_index(ibps[i][k].first, ibps[j][0].first);
+                        if (index >= 0) {
+                            COEFF mul_i = ibps[j][0].first[index];
+                            COEFF mul_j = ibps[i][k].first[index];
+                            ibp_type res;
+                            add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                            ibps[i] = res;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (Common::presolve_ibps != ibps.size()) {
         for (unsigned int i = Common::presolve_ibps; i != ibps.size(); ++i) {
             for (unsigned int j = 0; j != Common::presolve_ibps; ++j) {
