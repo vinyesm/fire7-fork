@@ -1134,6 +1134,8 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
                         ibp_type res;
                         add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
                         ibps[i] = res;
+                        // template changed: rescan earlier indices against same j.
+                        k = 0;
                     }
                 }
             }
