@@ -741,8 +741,45 @@ unsigned int sort_ibps(const Point &p, const set<pair<unsigned int, unsigned int
             }
         }
     }
-    sort(ibps_vector.begin(), ibps_vector.end(),
-         [](const auto &a, const auto &b) -> bool { return a.first < b.first; });
+    // Sort buckets (groups of (top, seed, ibp) triples sharing a top) in
+    // in-sector Laporta ASC order so simpler (Laporta-smaller) tops process
+    // first. Subsequent same-sector buckets then cascade their equations
+    // against the rules already written for the low-Laporta tops, lifting
+    // more used=false outcomes. The original sort used Point::operator<
+    // (byte-lex on H1Value+ww), which respects sector_number monotonically
+    // but does NOT reflect the weighted in-sector complexity used elsewhere
+    // in FIRE7 (vector_smaller_in_sector via Common::orderings_fast). All
+    // bucket-key tops here are clamped (lines 727-735) so they share the
+    // same SectorFast == sector, so the in-sector Laporta order is a
+    // well-defined total order on these keys. Precompute the FastPoint view
+    // of each top once (O(N) FastPoint(Point) constructions, each one
+    // iordering-matrix-multiplied) and sort an index permutation, so the
+    // sort's inner comparator does not do FastPoint(Point) per comparison.
+    {
+        vector<FastPoint> tops_fast;
+        tops_fast.reserve(ibps_vector.size());
+        for (const auto &entry : ibps_vector) {
+            tops_fast.emplace_back(entry.first);
+        }
+        vector<size_t> perm(ibps_vector.size());
+        for (size_t k = 0; k < perm.size(); ++k) {
+            perm[k] = k;
+        }
+        sort(perm.begin(), perm.end(),
+             [&tops_fast, &ibps_vector, sector](size_t a, size_t b) -> bool {
+                 if (vector_smaller_in_sector(tops_fast[a], tops_fast[b], sector))
+                     return true;
+                 if (vector_smaller_in_sector(tops_fast[b], tops_fast[a], sector))
+                     return false;
+                 return ibps_vector[a].first < ibps_vector[b].first;
+             });
+        vector<pair<Point, pair<FastPoint, unsigned short>>> sorted_vec;
+        sorted_vec.reserve(ibps_vector.size());
+        for (size_t idx : perm) {
+            sorted_vec.emplace_back(std::move(ibps_vector[idx]));
+        }
+        ibps_vector = std::move(sorted_vec);
+    }
     return counter;
 }
 
