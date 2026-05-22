@@ -1140,6 +1140,31 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
         }
     }
 
+    // Backward Phase 3 pass: forward pass above only cleans ibps[i] using
+    // ibps[j][0] with j > i, leaving high-index IBP templates uncleaned.
+    // Here we eliminate ibps[i]'s mid-terms using ibps[j][0] with j < i,
+    // gated by a strict size-improvement guard so a template never grows.
+    // Leading term ibps[i][0] is untouched (the matched term is k>=1), so
+    // the set of equation tops produced from these templates is invariant.
+    for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
+        for (unsigned int j = 0; j != i; ++j) {
+            for (unsigned int k = 1; k < ibps[i].size(); ++k) {
+                if (ibps[i][k].second == ibps[j][0].second) {
+                    int index = matching_index(ibps[i][k].first, ibps[j][0].first);
+                    if (index >= 0) {
+                        COEFF mul_i = ibps[j][0].first[index];
+                        COEFF mul_j = ibps[i][k].first[index];
+                        ibp_type res;
+                        add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                        if (res.size() < ibps[i].size()) {
+                            ibps[i] = res;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (Common::presolve_ibps != ibps.size()) {
         for (unsigned int i = Common::presolve_ibps; i != ibps.size(); ++i) {
             for (unsigned int j = 0; j != Common::presolve_ibps; ++j) {
