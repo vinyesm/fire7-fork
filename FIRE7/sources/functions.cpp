@@ -2135,6 +2135,28 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                             } else {
                                 p.buf[i] = max(-ah.buf[i], 0);
                             }
+                        // Widen p to componentwise max positive-shift
+                        // footprint across the WHOLE template body. Body
+                        // terms are sorted Laporta-desc in-sector but their
+                        // individual components can still exceed the leading
+                        // shift's positive part in some dim, so the
+                        // leading-only bound under-counts. sort_ibps'
+                        // over_fast(deg, p) Laporta sieve should fire only
+                        // when seed deg dominates the full footprint.
+                        for (size_t k = 1; k < ibp.size(); ++k) {
+                            const FastPoint &ah_k = ibp[k].second;
+                            SECTOR bit2 = 1u << (Common::dimension - 1);
+                            for (unsigned int i = 0; i < Common::dimension; ++i, bit2 >>= 1) {
+                                if (SectorFast & bit2) {
+                                    if (ah_k.buf[i] > p.buf[i])
+                                        p.buf[i] = ah_k.buf[i];
+                                } else {
+                                    t_index v = static_cast<t_index>(-ah_k.buf[i]);
+                                    if (v > p.buf[i])
+                                        p.buf[i] = v;
+                                }
+                            }
+                        }
                         IBPdegreeFull.emplace_back(ah);
                         IBPdegree.emplace_back(p);
                     }
