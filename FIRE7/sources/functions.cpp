@@ -1122,18 +1122,26 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
         }
         return;
     }
-    for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
-        for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
-            for (unsigned int k = 1; k < ibps[i].size(); ++k) {
-                if (ibps[i][k].second == ibps[j][0].second) {
-                    int index = matching_index(ibps[i][k].first, ibps[j][0].first);
-                    if (index >= 0) {
+    bool phase3_changed = true;
+    int phase3_iter = 5;
+    while (phase3_changed && --phase3_iter >= 0) {
+        phase3_changed = false;
+        for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
+            for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
+                for (unsigned int k = 1; k < ibps[i].size(); ++k) {
+                    if (ibps[i][k].second == ibps[j][0].second) {
+                        int index = matching_index(ibps[i][k].first, ibps[j][0].first);
+                        if (index >= 0) {
 
-                        COEFF mul_i = ibps[j][0].first[index];
-                        COEFF mul_j = ibps[i][k].first[index];
-                        ibp_type res;
-                        add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
-                        ibps[i] = res;
+                            COEFF mul_i = ibps[j][0].first[index];
+                            COEFF mul_j = ibps[i][k].first[index];
+                            ibp_type res;
+                            add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                            if (res.size() <= ibps[i].size()) {
+                                ibps[i] = res;
+                                phase3_changed = true;
+                            }
+                        }
                     }
                 }
             }
