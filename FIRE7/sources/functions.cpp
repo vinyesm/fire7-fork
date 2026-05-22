@@ -2247,7 +2247,15 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                             --i;
                             --j;
                         }
-                        return (j != 0);
+                        // Fallback when the term-walk fully ties down to one
+                        // equation's last position: prefer the LONGER equation
+                        // first (the one with unwalked positions left). The
+                        // longer equation has additional lower-Laporta body
+                        // terms; as the bucket's first eq it writes a richer
+                        // rule for T, so subsequent shorter prefix-matching
+                        // eqs substitute T against a body that already covers
+                        // their deeper terms, cascading to used=false.
+                        return (i != 0);
                     });
 
                     for (k = 0; k != write; ++k) { // cycle of same starting point
