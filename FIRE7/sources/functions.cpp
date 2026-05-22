@@ -1140,6 +1140,29 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
         }
     }
 
+    // Phase 3c: cross-template body-against-body cancellation.
+    // Phase 3 only cancels ibps[i][k>=1] against ibps[j][0] (body vs. leading).
+    // Body shifts shared between ibps[i] and ibps[j] body lists (k,kp >= 1)
+    // with matching_index >= 0 are also linear-combo eliminable.
+    for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
+        for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
+            for (unsigned int k = 1; k < ibps[i].size(); ++k) {
+                for (unsigned int kp = 1; kp < ibps[j].size(); ++kp) {
+                    if (ibps[i][k].second == ibps[j][kp].second) {
+                        int index = matching_index(ibps[i][k].first, ibps[j][kp].first);
+                        if (index >= 0) {
+                            COEFF mul_i = ibps[j][kp].first[index];
+                            COEFF mul_j = ibps[i][k].first[index];
+                            ibp_type res;
+                            add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                            ibps[i] = res;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (Common::presolve_ibps != ibps.size()) {
         for (unsigned int i = Common::presolve_ibps; i != ibps.size(); ++i) {
             for (unsigned int j = 0; j != Common::presolve_ibps; ++j) {
