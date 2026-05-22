@@ -7,6 +7,7 @@
 #include "functions.h"
 
 #include <algorithm>
+#include <numeric>
 #include <arpa/inet.h>
 #include <condition_variable>
 #include <mutex>
@@ -2221,20 +2222,60 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                         }
                     }
 
-                    // sorting those equations with same highest member
-                    // equations with smaller higher member should be first, then length
-                    // is compared. Use in-sector Laporta comparison via
-                    // vector_smaller_in_sector instead of Point::operator<
-                    // (byte-lex on H1Value+ww). Same-bucket equations share
-                    // terms.back() == T, so the first comparison always ties
-                    // and the loop advances to the second-from-back term —
-                    // the "second-highest body term" by Laporta in-sector.
-                    // The eq with smallest-Laporta second body term writes
-                    // the rule for T first; its body has lower-Laporta reach
-                    // so subsequent same-bucket eqs substitute T and cascade
-                    // against already-covered low-Laporta rules, increasing
-                    // used=false outcomes.
-                    sort(eqs.begin(), eqs.end(), [SectorFast](const Equation &lhs, const Equation &rhs) -> bool {
+                    // sorting those equations with same highest member.
+                    // PRIMARY key: the Laporta-in-sector SMALLEST term in
+                    // eq.terms (the "tail reach" of the eq's body),
+                    // ascending — eq with deepest tail wins. Eq.terms is
+                    // sorted byte-lex via Point::operator<, which is NOT
+                    // Laporta in sector, so terms[0] isn't necessarily the
+                    // Laporta-smallest; we precompute the true Laporta-min
+                    // once per eq with a linear scan, then use it as the
+                    // sort key.
+                    //
+                    // Mechanism: all eqs in this bucket share terms.back()
+                    // = top T. The first eq processed writes the rule for
+                    // T; its rule body (= eq.terms minus T) replaces T in
+                    // subsequent eqs via work_with_equation. The eq whose
+                    // body reaches deepest into the corner provides the
+                    // most low-Laporta points for that substitution, so
+                    // subsequent eqs cascade against the richest set of
+                    // already-covered rules, increasing used=false.
+                    //
+                    // Run 29 walked terms top-down, discriminating on the
+                    // SECOND-from-top body term (near-top signal). Tail
+                    // reach is structurally different: a single eq can
+                    // have a small second-from-top but a shallow tail, or
+                    // a large second-from-top but a very deep tail —
+                    // these are independent signals. Run 21 won at
+                    // sort_unsibstituted_ibps using the same tail-reach
+                    // direction; this lifts that lever to the bucket-
+                    // internal comparator. Tiebreaker keeps run 29's
+                    // top-down term walk and the shorter-wins length
+                    // fallback. Pure reordering preserves validity and
+                    // coverage.
+                    vector<FastPoint> tail_min;
+                    tail_min.reserve(eqs.size());
+                    for (const auto &eq : eqs) {
+                        FastPoint best;
+                        bool any = false;
+                        for (size_t k = 0; k != eq.terms.size(); ++k) {
+                            FastPoint cur(eq.terms[k].first);
+                            if (!any || vector_smaller_in_sector(cur, best, SectorFast)) {
+                                best = cur;
+                                any = true;
+                            }
+                        }
+                        tail_min.push_back(best);
+                    }
+                    vector<size_t> order(eqs.size());
+                    iota(order.begin(), order.end(), size_t(0));
+                    sort(order.begin(), order.end(), [&](size_t a, size_t b) -> bool {
+                        if (vector_smaller_in_sector(tail_min[a], tail_min[b], SectorFast))
+                            return true;
+                        if (vector_smaller_in_sector(tail_min[b], tail_min[a], SectorFast))
+                            return false;
+                        const Equation &lhs = eqs[a];
+                        const Equation &rhs = eqs[b];
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
@@ -2249,6 +2290,14 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                         }
                         return (j != 0);
                     });
+                    {
+                        vector<Equation> reordered;
+                        reordered.reserve(eqs.size());
+                        for (size_t idx : order) {
+                            reordered.push_back(std::move(eqs[idx]));
+                        }
+                        eqs = std::move(reordered);
+                    }
 
                     for (k = 0; k != write; ++k) { // cycle of same starting point
                         bool used = work_with_equation(eqs[k], thread_number, sector_number);
