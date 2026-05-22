@@ -1046,6 +1046,25 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
+        // Tiebreaker: among templates with equal leading shift, prefer the
+        // one whose deepest body term reaches furthest toward the sector
+        // corner (smallest in-sector ordering). The survivor of Phase 1
+        // same-leading-shift elimination is ibps[i] (smaller index), so a
+        // deeper-reach surviving body covers a wider range of low-Laporta
+        // points and matches more leading shifts of later-priority templates
+        // during Phase 3 body-term substitution.
+        if (lhs.size() >= 2 && rhs.size() >= 2) {
+            auto &t1 = lhs.back().second;
+            auto &t2 = rhs.back().second;
+            if (vector_smaller_in_sector(t1, t2, s))
+                return true;
+            if (vector_smaller_in_sector(t2, t1, s))
+                return false;
+        } else if (lhs.size() >= 2) {
+            return true;
+        } else if (rhs.size() >= 2) {
+            return false;
+        }
         return lhs.size() < rhs.size();
     });
 }
