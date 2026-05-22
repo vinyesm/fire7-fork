@@ -1046,6 +1046,41 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
+        // Tiebreaker among equal-leading-shift templates: average in-sector
+        // projection across all body terms (k>=1). For each body shift, sum
+        // dots (positive-sector dims) minus numerators (negative-sector dims).
+        // Smaller average = body collectively reaches deeper toward the
+        // sector corner. The Phase 1 survivor (smaller index) preserves its
+        // body, so a deeper-reach surviving body covers more low-Laporta
+        // points for Phase 3 body-term substitution against later templates.
+        long sum_lhs = 0;
+        for (size_t k = 1; k < lhs.size(); ++k) {
+            SECTOR bit = 1u << (Common::dimension - 1);
+            for (unsigned int j = 0; j < Common::dimension; ++j, bit >>= 1) {
+                if (s & bit)
+                    sum_lhs += lhs[k].second.buf[j];
+                else
+                    sum_lhs -= lhs[k].second.buf[j];
+            }
+        }
+        long sum_rhs = 0;
+        for (size_t k = 1; k < rhs.size(); ++k) {
+            SECTOR bit = 1u << (Common::dimension - 1);
+            for (unsigned int j = 0; j < Common::dimension; ++j, bit >>= 1) {
+                if (s & bit)
+                    sum_rhs += rhs[k].second.buf[j];
+                else
+                    sum_rhs -= rhs[k].second.buf[j];
+            }
+        }
+        long count_lhs = (lhs.size() > 1) ? static_cast<long>(lhs.size() - 1) : 1;
+        long count_rhs = (rhs.size() > 1) ? static_cast<long>(rhs.size() - 1) : 1;
+        long cross1 = sum_lhs * count_rhs;
+        long cross2 = sum_rhs * count_lhs;
+        if (cross1 < cross2)
+            return true;
+        if (cross1 > cross2)
+            return false;
         return lhs.size() < rhs.size();
     });
 }
