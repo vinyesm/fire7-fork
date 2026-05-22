@@ -2219,16 +2219,26 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
 
                     // sorting those equations with same highest member
                     // equations with smaller higher member should be first, then length
-                    // is compared
-                    sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
+                    // is compared. Use in-sector Laporta comparison via
+                    // vector_smaller_in_sector instead of Point::operator<
+                    // (byte-lex on H1Value+ww). Same-bucket equations share
+                    // terms.back() == T, so the first comparison always ties
+                    // and the loop advances to the second-from-back term —
+                    // the "second-highest body term" by Laporta in-sector.
+                    // The eq with smallest-Laporta second body term writes
+                    // the rule for T first; its body has lower-Laporta reach
+                    // so subsequent same-bucket eqs substitute T and cascade
+                    // against already-covered low-Laporta rules, increasing
+                    // used=false outcomes.
+                    sort(eqs.begin(), eqs.end(), [SectorFast](const Equation &lhs, const Equation &rhs) -> bool {
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
-                            const Point &p1 = lhs.terms[i - 1].first;
-                            const Point &p2 = rhs.terms[j - 1].first;
-                            if ((p1) < (p2))
+                            FastPoint p1f(lhs.terms[i - 1].first);
+                            FastPoint p2f(rhs.terms[j - 1].first);
+                            if (vector_smaller_in_sector(p1f, p2f, SectorFast))
                                 return true;
-                            if ((p2) < (p1))
+                            if (vector_smaller_in_sector(p2f, p1f, SectorFast))
                                 return false;
                             --i;
                             --j;
