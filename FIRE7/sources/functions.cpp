@@ -1046,7 +1046,29 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
-        return lhs.size() < rhs.size();
+        // Among equal-leading-shift templates, walk the bodies aligned by
+        // tail (deepest in-sector body term first), comparing one position
+        // at a time ASC: smaller in-sector wins at each level. The Phase 1
+        // survivor (smaller index) preserves its body intact, so a body
+        // that reaches deep AND has a deep second-from-tail AND a deep
+        // third-from-tail etc. provides more body terms for Phase 3
+        // body-term matches against leading shifts of lower-priority
+        // templates.
+        size_t d_max = lhs.size() < rhs.size() ? lhs.size() : rhs.size();
+        if (d_max < 2) {
+            if (lhs.size() >= 2) return true;
+            if (rhs.size() >= 2) return false;
+            return lhs.size() < rhs.size();
+        }
+        for (size_t d = 0; d + 1 < d_max; ++d) {
+            auto &t1 = lhs[lhs.size() - 1 - d].second;
+            auto &t2 = rhs[rhs.size() - 1 - d].second;
+            if (vector_smaller_in_sector(t1, t2, s))
+                return true;
+            if (vector_smaller_in_sector(t2, t1, s))
+                return false;
+        }
+        return lhs.size() > rhs.size();
     });
 }
 
