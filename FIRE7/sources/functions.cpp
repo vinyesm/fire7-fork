@@ -736,8 +736,30 @@ unsigned int sort_ibps(const Point &p, const set<pair<unsigned int, unsigned int
             ibps_vector.emplace_back(Point(highest_fast), make_pair(fp, static_cast<unsigned short>(i)));
             ++counter;
             if (!Common::all_ibps) {
-                if (over_fast(deg, IBPdegree[i]))
-                    break;
+                if (over_fast(deg, IBPdegree[i])) {
+                    // sort_unsibstituted_ibps orders templates by leading-shift
+                    // Laporta DESC, NOT by IBPdegree componentwise. So IBPdegree
+                    // is only approximately monotonic in i; a later template
+                    // can have IBPdegree spiking higher in some dim. The bare
+                    // break truncates those "escape" templates wrongly. Run 27
+                    // (cosort by IBPdegree DESC) imposed monotonicity globally
+                    // and lost 0.9929 — the reorder itself was bad. Run 23
+                    // (blanket continue) emitted every subsequent template and
+                    // lost 0.9958 — too much noise from dominated tail.
+                    // In-between: skip past templates the seed also dominates
+                    // (same redundancy reason that triggered the break) and
+                    // resume at the first non-dominated template. Bounded
+                    // growth: at most ~1 extra emission per seed-with-fire in
+                    // the typical near-monotonic case.
+                    unsigned int next_i = i + 1;
+                    while (next_i < IBPdegree.size() &&
+                           over_fast(deg, IBPdegree[next_i])) {
+                        ++next_i;
+                    }
+                    if (next_i == IBPdegree.size())
+                        break;
+                    i = next_i - 1;
+                }
             }
         }
     }
