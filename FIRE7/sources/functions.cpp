@@ -2135,26 +2135,30 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                             } else {
                                 p.buf[i] = max(-ah.buf[i], 0);
                             }
-                        // Widen p to componentwise max positive-shift
-                        // footprint across the WHOLE template body. Body
-                        // terms are sorted Laporta-desc in-sector but their
-                        // individual components can still exceed the leading
-                        // shift's positive part in some dim, so the
-                        // leading-only bound under-counts. sort_ibps'
-                        // over_fast(deg, p) Laporta sieve should fire only
-                        // when seed deg dominates the full footprint.
+                        // Widen p to componentwise max-magnitude footprint
+                        // across the WHOLE template (leading + body). Use
+                        // ABS of each shift component so cross-sector shifts
+                        // (positive shift in negative-cone dim, negative
+                        // shift in positive-cone dim) also contribute to
+                        // the bound. The body-max widening (run 24) only
+                        // captured WITHIN-sector positive contributions; this
+                        // also captures cross-sector magnitudes that lift
+                        // an index into another sector. The seed needs at
+                        // least that much degree-room in dim i to absorb
+                        // the IBP's shift and remain in-sector.
+                        for (unsigned int i = 0; i < Common::dimension; ++i) {
+                            t_index v = ah.buf[i];
+                            t_index abs_v = (v >= 0) ? v : static_cast<t_index>(-v);
+                            if (abs_v > p.buf[i])
+                                p.buf[i] = abs_v;
+                        }
                         for (size_t k = 1; k < ibp.size(); ++k) {
                             const FastPoint &ah_k = ibp[k].second;
-                            SECTOR bit2 = 1u << (Common::dimension - 1);
-                            for (unsigned int i = 0; i < Common::dimension; ++i, bit2 >>= 1) {
-                                if (SectorFast & bit2) {
-                                    if (ah_k.buf[i] > p.buf[i])
-                                        p.buf[i] = ah_k.buf[i];
-                                } else {
-                                    t_index v = static_cast<t_index>(-ah_k.buf[i]);
-                                    if (v > p.buf[i])
-                                        p.buf[i] = v;
-                                }
+                            for (unsigned int i = 0; i < Common::dimension; ++i) {
+                                t_index v = ah_k.buf[i];
+                                t_index abs_v = (v >= 0) ? v : static_cast<t_index>(-v);
+                                if (abs_v > p.buf[i])
+                                    p.buf[i] = abs_v;
                             }
                         }
                         IBPdegreeFull.emplace_back(ah);
