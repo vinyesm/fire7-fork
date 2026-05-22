@@ -2173,10 +2173,15 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                         }
                     }
 
-                    // sorting those equations with same highest member
-                    // equations with smaller higher member should be first, then length
-                    // is compared
+                    // sorting those equations with same highest member.
+                    // primary key: equation body LENGTH DESCENDING (longest first),
+                    // so the equation with the richest body writes the rule for the
+                    // shared top T. subsequent shorter same-bucket equations substitute
+                    // T against this comprehensive rule and reduce more thoroughly.
+                    // tiebreaker: existing backward-Laporta term-by-term comparison.
                     sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
+                        if (lhs.terms.size() != rhs.terms.size())
+                            return lhs.terms.size() > rhs.terms.size();
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
