@@ -2162,6 +2162,47 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                     }
                 }
 
+                // Co-sort (ibps, IBPdegree, IBPdegreeFull) by IBPdegree
+                // componentwise lex DESC so that the post-emit break in
+                // sort_ibps becomes globally correct: lex DESC respects
+                // componentwise dominance, so once over_fast(deg,
+                // IBPdegree[i]) fires the templates i+1..N-1 are guaranteed
+                // componentwise <= IBPdegree[i] and thus also dominated by
+                // deg. Truncation then skips exactly the truly-Laporta-
+                // redundant templates, addressing the prior "break in
+                // Laporta-on-leading-shift order skips legitimate non-
+                // dominated templates" issue. Builds on run 25 (body-max
+                // IBPdegree widening makes the dominance check sound).
+                if (IBPdegree.size() == ibps.size() && IBPdegree.size() > 1) {
+                    size_t N = IBPdegree.size();
+                    vector<size_t> perm(N);
+                    for (size_t k = 0; k < N; ++k) perm[k] = k;
+                    sort(perm.begin(), perm.end(),
+                         [&IBPdegree](size_t a, size_t b) -> bool {
+                             const FastPoint &pa = IBPdegree[a];
+                             const FastPoint &pb = IBPdegree[b];
+                             for (unsigned int d = 0; d < Common::dimension; ++d) {
+                                 if (pa.buf[d] != pb.buf[d])
+                                     return pa.buf[d] > pb.buf[d];
+                             }
+                             return false;
+                         });
+                    vector<ibp_type> ibps_new;
+                    vector<FastPoint> IBPdegree_new;
+                    vector<FastPoint> IBPdegreeFull_new;
+                    ibps_new.reserve(N);
+                    IBPdegree_new.reserve(N);
+                    IBPdegreeFull_new.reserve(N);
+                    for (size_t idx : perm) {
+                        ibps_new.push_back(std::move(ibps[idx]));
+                        IBPdegree_new.push_back(IBPdegree[idx]);
+                        IBPdegreeFull_new.push_back(IBPdegreeFull[idx]);
+                    }
+                    ibps = std::move(ibps_new);
+                    IBPdegree = std::move(IBPdegree_new);
+                    IBPdegreeFull = std::move(IBPdegreeFull_new);
+                }
+
                 vector<pair<Point, pair<FastPoint, unsigned short>>> ibps_vector;
                 eqs_number = sort_ibps(Corner, current_levels, ibps_vector, IBPdegree, IBPdegreeFull);
 
