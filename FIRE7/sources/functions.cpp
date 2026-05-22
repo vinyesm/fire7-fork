@@ -1046,6 +1046,23 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
+        // Secondary tiebreaker: among templates with equal leading shift, prefer
+        // the one whose first body term has the larger in-sector ordering (richer body).
+        // This affects which template survives Phase 1 same-leading-shift elimination:
+        // the survivor is ibps[i] (smaller index), so putting the richer-body template
+        // first means downstream seeded equations get richer presolved bodies.
+        if (lhs.size() >= 2 && rhs.size() >= 2) {
+            auto &b1 = lhs[1].second;
+            auto &b2 = rhs[1].second;
+            if (vector_smaller_in_sector(b2, b1, s))
+                return true;
+            if (vector_smaller_in_sector(b1, b2, s))
+                return false;
+        } else if (lhs.size() >= 2) {
+            return true;
+        } else if (rhs.size() >= 2) {
+            return false;
+        }
         return lhs.size() < rhs.size();
     });
 }
