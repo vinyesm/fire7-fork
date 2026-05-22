@@ -1145,19 +1145,36 @@ void improve_ibps(vector<ibp_type> &ibps, SECTOR SectorFast) {
         return;
     }
     for (unsigned int i = 0; i != Common::presolve_ibps; ++i) {
-        for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
-            for (unsigned int k = 1; k < ibps[i].size(); ++k) {
-                if (ibps[i][k].second == ibps[j][0].second) {
-                    int index = matching_index(ibps[i][k].first, ibps[j][0].first);
-                    if (index >= 0) {
+        // After ibps[i] = res, the new ibps[i].body contains shifts merged
+        // from ibps[j].body[1..]; some of those new shifts may equal
+        // ibps[j'][0].second for j' in (i, j) that we already iterated past
+        // (Laporta DESC on leadings does NOT imply componentwise dominance,
+        // so equality matches can land at earlier j'). Restart j=i+1 after
+        // a substitution to catch them. Cap restarts to bound work, since
+        // each substitution can grow ibps[i].size() by ibps[j].size()-2.
+        int restart_budget = 4;
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (unsigned int j = i + 1; j != Common::presolve_ibps; ++j) {
+                for (unsigned int k = 1; k < ibps[i].size(); ++k) {
+                    if (ibps[i][k].second == ibps[j][0].second) {
+                        int index = matching_index(ibps[i][k].first, ibps[j][0].first);
+                        if (index >= 0) {
 
-                        COEFF mul_i = ibps[j][0].first[index];
-                        COEFF mul_j = ibps[i][k].first[index];
-                        ibp_type res;
-                        add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
-                        ibps[i] = res;
+                            COEFF mul_i = ibps[j][0].first[index];
+                            COEFF mul_j = ibps[i][k].first[index];
+                            ibp_type res;
+                            add_ibps(mul_i, mul_j, ibps[i], ibps[j], SectorFast, res);
+                            ibps[i] = res;
+                            if (restart_budget > 0) {
+                                --restart_budget;
+                                changed = true;
+                            }
+                        }
                     }
                 }
+                if (changed) break;
             }
         }
     }
