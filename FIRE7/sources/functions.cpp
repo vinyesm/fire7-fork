@@ -1738,7 +1738,12 @@ void forward_stage(unsigned short thread_number, sector_count_t sector_number) {
 
             {
                 lock_guard<mutex> guard(level_mutex); // we will be putting tasks
-                for (auto level_itr = current_levels.rbegin(); level_itr != current_levels.rend(); ++level_itr) {
+                // Push levels in ascending pos order so the worker pops low-pos (numerator-heavy)
+                // levels first within each current_sum group. Numerator-heavy seeds at the same
+                // total complexity generate equations whose tops sit lower in Laporta priority,
+                // so their table rules are written first and subsequent dot-heavy equations have
+                // more substitution coverage when work_with_equation walks their term chain.
+                for (auto level_itr = current_levels.begin(); level_itr != current_levels.end(); ++level_itr) {
                     level_tasks.push_back(*level_itr);
                     ++level_tasks_count;
                 }
