@@ -2173,10 +2173,25 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                         }
                     }
 
-                    // sorting those equations with same highest member
-                    // equations with smaller higher member should be first, then length
-                    // is compared
-                    sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
+                    // Within a bucket of equations sharing the highest member, sort
+                    // primarily by source seed in DESCENDING in-sector Laporta order
+                    // (most complex seed first). The first equation writes the rule
+                    // for the shared top T; its body, derived from a high-complexity
+                    // seed, spans many low-Laporta points. Subsequent equations from
+                    // simpler seeds in the bucket substitute T and reduce against
+                    // that comprehensive body, more often landing on points already
+                    // covered by earlier rules (used=false). Run 6 tried the opposite
+                    // direction (simpler seed first) and got 1.0076 step ratio.
+                    // Fallback: the original from-top-down term comparison.
+                    sort(eqs.begin(), eqs.end(), [SectorFast](const Equation &lhs, const Equation &rhs) -> bool {
+                        const FastPoint &sl = lhs.source.first;
+                        const FastPoint &sr = rhs.source.first;
+                        if (!(sl == sr)) {
+                            if (fast_point_smaller_in_sector(sr, sl, SectorFast))
+                                return true;
+                            if (fast_point_smaller_in_sector(sl, sr, SectorFast))
+                                return false;
+                        }
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
