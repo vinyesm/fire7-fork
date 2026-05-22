@@ -1046,7 +1046,25 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
-        return lhs.size() < rhs.size();
+        // Tiebreakers among templates with equal leading shift: prefer the
+        // richer body (it survives Phase 1 same-leading-shift elimination at
+        // smaller index, so downstream seeded equations inherit its richer
+        // presolved body). Walk body terms from highest-Laporta to lowest,
+        // stopping as soon as a difference appears.
+        size_t n = std::min(lhs.size(), rhs.size());
+        for (size_t k = 1; k < n; ++k) {
+            auto &b1 = lhs[k].second;
+            auto &b2 = rhs[k].second;
+            if (vector_smaller_in_sector(b2, b1, s))
+                return true;
+            if (vector_smaller_in_sector(b1, b2, s))
+                return false;
+        }
+        // All shared body positions agree; the longer body has additional
+        // lower-Laporta terms and is the richer template — put it first.
+        if (lhs.size() != rhs.size())
+            return lhs.size() > rhs.size();
+        return false;
     });
 }
 
