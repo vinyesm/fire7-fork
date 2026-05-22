@@ -2173,10 +2173,20 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                         }
                     }
 
-                    // sorting those equations with same highest member
-                    // equations with smaller higher member should be first, then length
-                    // is compared
-                    sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
+                    // sorting those equations with same highest member.
+                    // Primary: seed in canonical in-sector (Laporta) ordering ascending,
+                    // so equations from seeds nearer the corner (large-shift IBPs) lead
+                    // and write a more compact rule for the bucket top.
+                    // Fallback: original from-top-down term comparison, then length.
+                    sort(eqs.begin(), eqs.end(), [SectorFast](const Equation &lhs, const Equation &rhs) -> bool {
+                        const FastPoint &sl = lhs.source.first;
+                        const FastPoint &sr = rhs.source.first;
+                        if (!(sl == sr)) {
+                            if (fast_point_smaller_in_sector(sl, sr, SectorFast))
+                                return true;
+                            if (fast_point_smaller_in_sector(sr, sl, SectorFast))
+                                return false;
+                        }
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
