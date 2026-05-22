@@ -2174,9 +2174,13 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                     }
 
                     // sorting those equations with same highest member
-                    // equations with smaller higher member should be first, then length
-                    // is compared
+                    // primary criterion: equation length (shorter first, Kira-style sortSize),
+                    // so simpler relations enter the table first and downstream equations in
+                    // the bucket are more often reduced to redundancy by substitution-back;
+                    // secondary: existing backwards-walk by Laporta priority of remaining terms
                     sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
+                        if (lhs.terms.size() != rhs.terms.size())
+                            return lhs.terms.size() < rhs.terms.size();
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
@@ -2189,7 +2193,7 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                             --i;
                             --j;
                         }
-                        return (j != 0);
+                        return false;
                     });
 
                     for (k = 0; k != write; ++k) { // cycle of same starting point
