@@ -1046,14 +1046,17 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
-        // Among equal-leading-shift templates, walk the bodies aligned by
-        // tail (deepest in-sector body term first), comparing one position
-        // at a time ASC: smaller in-sector wins at each level. The Phase 1
-        // survivor (smaller index) preserves its body intact, so a body
-        // that reaches deep AND has a deep second-from-tail AND a deep
-        // third-from-tail etc. provides more body terms for Phase 3
-        // body-term matches against leading shifts of lower-priority
-        // templates.
+        // Among equal-leading-shift templates, primary tiebreaker: longer
+        // body wins (size DESC). The Phase 1 survivor (smaller index)
+        // preserves its body intact; a longer body directly provides more
+        // candidate shifts for both Phase 3 cancellations (more ibps[i][k]
+        // terms to match against ibps[j][0].second) and downstream
+        // IBPdegree body-max widening (more terms feeding the componentwise
+        // max in reduce_in_level), which tightens the over_fast dominance
+        // sieve in sort_ibps. Within equal sizes, fall through to the
+        // tail-walk Laporta-deep-reach tiebreaker.
+        if (lhs.size() != rhs.size())
+            return lhs.size() > rhs.size();
         size_t d_max = lhs.size() < rhs.size() ? lhs.size() : rhs.size();
         if (d_max < 2) {
             if (lhs.size() >= 2) return true;
