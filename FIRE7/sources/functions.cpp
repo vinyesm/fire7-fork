@@ -2173,9 +2173,14 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                         }
                     }
 
-                    // sorting those equations with same highest member
-                    // equations with smaller higher member should be first, then length
-                    // is compared
+                    // sorting those equations with same highest member by reversed
+                    // backward-Laporta comparison: process the eq with the LARGEST
+                    // second-highest term first. The first eq writes the rule for
+                    // the shared top H; with a high-Laporta residual body the rule
+                    // contains many lower-Laporta points. Subsequent same-bucket
+                    // eqs (smaller second-highest term) substitute H against this
+                    // rich body and reduce more often to terms already covered by
+                    // earlier-level rules — used=false fires more often.
                     sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
@@ -2183,13 +2188,13 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                             const Point &p1 = lhs.terms[i - 1].first;
                             const Point &p2 = rhs.terms[j - 1].first;
                             if ((p1) < (p2))
-                                return true;
-                            if ((p2) < (p1))
                                 return false;
+                            if ((p2) < (p1))
+                                return true;
                             --i;
                             --j;
                         }
-                        return (j != 0);
+                        return (i != 0);
                     });
 
                     for (k = 0; k != write; ++k) { // cycle of same starting point
