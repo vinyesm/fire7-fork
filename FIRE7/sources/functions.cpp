@@ -1046,6 +1046,33 @@ void sort_unsibstituted_ibps(vector<ibp_type>::iterator begin, vector<ibp_type>:
             return true;
         if (vector_smaller_in_sector(v1, v2, s))
             return false;
+        // Among templates with equal leading shift, prefer the body that
+        // reaches further toward the sector corner first: lhs.back().second
+        // smaller in-sector wins. This places deep-reach bodies at smaller
+        // index so they survive Phase 1 same-leading-shift elimination.
+        if (lhs.size() >= 2 && rhs.size() >= 2) {
+            auto &tail1 = lhs.back().second;
+            auto &tail2 = rhs.back().second;
+            if (vector_smaller_in_sector(tail1, tail2, s))
+                return true;
+            if (vector_smaller_in_sector(tail2, tail1, s))
+                return false;
+            // Secondary, orthogonal tiebreaker: when body tails agree,
+            // prefer the richer near-top body (lhs[1].second larger
+            // in-sector). The two signals catch different template
+            // populations (run 16 dominated 7D/tri2l, run 18 dominated
+            // 9D/p3lBenz), so applying them hierarchically should compound.
+            auto &near1 = lhs[1].second;
+            auto &near2 = rhs[1].second;
+            if (vector_smaller_in_sector(near2, near1, s))
+                return true;
+            if (vector_smaller_in_sector(near1, near2, s))
+                return false;
+        } else if (lhs.size() >= 2) {
+            return true;
+        } else if (rhs.size() >= 2) {
+            return false;
+        }
         return lhs.size() < rhs.size();
     });
 }
