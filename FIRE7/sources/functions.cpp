@@ -2177,6 +2177,8 @@ void reduce_in_level(Point Corner, vector<ibp_type> ibps, unsigned int thread_nu
                     // equations with smaller higher member should be first, then length
                     // is compared
                     sort(eqs.begin(), eqs.end(), [](const Equation &lhs, const Equation &rhs) -> bool {
+                        if (lhs.source.second != rhs.source.second)
+                            return lhs.source.second < rhs.source.second;
                         int i = lhs.terms.size();
                         int j = rhs.terms.size();
                         while ((i != 0) && (j != 0)) {
